@@ -8,6 +8,8 @@ import { Button, Label } from './ui'
 import MathText from './MathText'
 import ChapterPicker from './ChapterPicker'
 import { chapterLabels } from './chapters'
+import { ReviewFilters } from './ReviewFilters'
+import { useReviewFilters } from './useReviewFilters'
 
 const field = 'w-full rounded-xl border border-line bg-panel px-3 py-2 text-sm text-ink outline-none focus:border-accent'
 const TABS = [{ id: 'pending', label: 'Waiting' }, { id: 'approved', label: 'Approved' }, { id: 'rejected', label: 'Rejected' }, { id: 'reports', label: '🚩 Problem reports' }]
@@ -28,7 +30,19 @@ function Reviewer() {
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [picked, setPicked] = useState([])
-  const [subject, setSubject] = useState('') // '' = every subject
+
+  // Subject → course → professor → chapter filters. A sequence in several chapters matches any of them; an older one
+  // with no chapters is filed under its subject label.
+  const courses = data?.courses ?? []
+  const filters = useReviewFilters(data?.sequences, (s) => {
+    const found = []
+    for (const c of courses) for (const p of c.professors) for (const ch of p.chapters) {
+      if ((s.topic_ids ?? []).includes(ch.id)) found.push({ subject: c.subject_name, course: c.course_name, professor: p.professor_name, chapter: ch.topic_name })
+    }
+    if (found.length) return found
+    const c = courses.find((x) => x.course_name === s.subject)
+    return { subject: c?.subject_name ?? s.subject ?? '', course: c?.course_name ?? '', professor: '', chapter: '' }
+  })
 
   const load = useCallback(() => (tab === 'reports' ? Promise.resolve() : casReview({ action: 'list', status: tab })).then((d) => { setData(d); setPicked([]); setError('') }).catch((e) => setError(e.message)), [tab])
   useEffect(() => { casReview({ action: 'whoami' }).then(setMe).catch((e) => setError(e.message)) }, [])
@@ -59,10 +73,7 @@ function Reviewer() {
     )
   }
 
-  const all = data?.sequences ?? []
-  // The subjects in this tab, most sequences first, and the list narrowed to the picked one
-  const subjects = [...all.reduce((m, s) => m.set(s.subject || 'No subject', (m.get(s.subject || 'No subject') ?? 0) + 1), new Map())].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-  const list = subject ? all.filter((s) => (s.subject || 'No subject') === subject) : all
+  const list = filters.shown
   return (
     <main className="water-bg min-h-dvh px-4 py-8 text-ink">
       <div className="mx-auto max-w-4xl">
@@ -77,7 +88,7 @@ function Reviewer() {
 
         <nav className="mt-6 flex flex-wrap items-center gap-2">
           {TABS.map((t) => (
-            <button key={t.id} onClick={() => { setTab(t.id); setMessage('') }}
+            <button key={t.id} onClick={() => { setTab(t.id); filters.clear(); setMessage('') }}
               className={`rounded-xl border px-4 py-2 text-sm font-bold ${tab === t.id ? 'border-accent bg-accent-soft text-accent' : 'border-line bg-panel hover:bg-hover'}`}>
               {t.label} <span className="ml-1 text-xs opacity-80">{t.id === 'reports' ? '' : data?.counts?.[t.id]}</span>
             </button>
@@ -91,21 +102,11 @@ function Reviewer() {
         </nav>
         {tab === 'reports' ? <div className="mt-4"><GameReports call={review} game="cascade" /></div> : (
           <>
-            {subjects.length > 1 && (
-              <div className="mt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by subject">
-                <span className="mr-1 text-xs font-bold uppercase tracking-widest text-muted">Subject</span>
-                {[['', all.length], ...subjects].map(([name, n]) => (
-                  <button key={name || 'all'} type="button" aria-pressed={subject === name} onClick={() => { setSubject(name); setPicked([]) }}
-                    className={`rounded-full border px-3 py-1 text-xs font-bold ${subject === name ? 'border-accent bg-accent-soft text-accent' : 'border-line bg-panel hover:bg-hover'}`}>
-                    {name || 'All'} <span className="opacity-70">{n}</span>
-                  </button>
-                ))}
-              </div>
-            )}
+            <div className="mt-3"><ReviewFilters filters={filters} selectClass={field} labelClass="text-muted" buttonClass="text-info" /></div>
             {message && <p className="mt-3 font-bold text-ok">{message}</p>}
             {error && <p className="mt-3 font-bold text-bad">{error}</p>}
             {!data && <p className="mt-6 text-muted">Loading…</p>}
-            {data && list.length === 0 && <p className="mt-6 text-muted">{subject && all.length ? `Nothing in ${subject} here.` : 'Nothing here.'}</p>}
+            {data && list.length === 0 && <p className="mt-6 text-muted">{filters.active && filters.total ? 'Nothing here for those filters.' : 'Nothing here.'}</p>}
             <ul className="mt-4 space-y-3">
               {list.map((s) => <SequenceCard key={s.id} s={s} courses={data.courses ?? []} picked={picked.includes(s.id)} onPick={() => setPicked((x) => (x.includes(s.id) ? x.filter((y) => y !== s.id) : [...x, s.id]))} tab={tab} act={act} />)}
             </ul>
